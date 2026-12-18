@@ -106,6 +106,10 @@ def step(db,stocks,tables,ym,cut):
     end=active[-1]
     verify(active==[d for d in sorted(cnt) if d<=end]==sorted(d for d in ret if d.startswith(ym) and d<=end),'gaps in '+ym)
     if end < list(db.values())[-1]['end']:return None
+    prior=db.get('M'+str(day1.month),{})
+    if prior.get('end','').startswith(ym):
+        verify(set(prior.get('daily',{}))<=set(active),'previously verified dates missing')
+    verify(all(any(cnt[d].values()) for d in active),'empty theme day')
     history={k:v for k,v in db.items() if k.isdigit()}
     months={k:v for k,v in db.items() if k.startswith('M') and k!='M'+str(day1.month) and quarter(dt.date.fromisoformat(v['end']))==q}
     cur=make(active,ret,cnt,stocks)
@@ -157,12 +161,18 @@ def run():
         db=nextdb
         print('Verified both sources through',list(db.values())[-1]['end'])
     latest=list(db.values())[-1]['end']
-    if latest>old:
+    # A source can revise an already-published close. Compare the actual
+    # observations instead of using the date alone as a version number.
+    original,_=read(html)
+    if latest>=old and db!=original:
         new=render(html,db,stocks)
         verify(read(new)[0]==db,'roundtrip failed')
+        verify(all(len(r['a'])==5 and 0<len(r['b'])<=5 for r in db.values()),'invalid board length')
+        verify(all(db[k]==v for k,v in original.items() if k.isdigit() and k<quarter(dt.date.fromisoformat(old))),'historical change')
         PAGE.write_text(new)
-        print('Updated',old,latest)
+        print('Updated' if latest>old else 'Revised close',old,latest)
     else:
         print('Keeping verified snapshot',old)
         if not tables.get(start.strftime('%Y-%m')) or (cut-dt.date.fromisoformat(old)).days>4:raise RuntimeError('Data not updated. Inspect source tables and holiday calendar.')
+    print('Latest week',list(db.values())[-1]['a'],list(db.values())[-1]['b'])
 if __name__=='__main__':run()
