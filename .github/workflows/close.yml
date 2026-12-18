@@ -19,18 +19,22 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - name: Verify industry coverage for quarterly returns
+      - name: Verify historical industry returns
         if: github.event_name == 'push'
         continue-on-error: true
         run: |
           python3 - <<'PY'
           from update import *
-          with ThreadPoolExecutor(max_workers=3) as pool:
-              for w,t in pool.map(download,['2026-W'+str(i) for i in range(41,50)]):
-                  if not t:continue
-                  print(w,t[0])
-                  for d,r in weekly_rows(w,t).items():
-                      print('DAYDATA',d,dump(r))
+          pairs='010 农林牧渔 030 基础化工 040 钢铁 050 有色金属 080 电子 110 家用电器 120 食品饮料 130 纺织服饰 140 轻工制造 150 医药生物 160 公用事业 170 交通运输 180 房地产 200 商贸零售 210 社会服务 230 综合 710 建筑材料 720 建筑装饰 730 电力设备 740 国防军工 750 计算机 760 传媒 770 通信 780 银行 790 非银金融 880 汽车 890 机械设备 950 煤炭 960 石油石化 970 环保 980 美容护理'.split()
+          def closing(code):
+              url='https://www.swsresearch.com/institute-sw/api/index_publish/trend/?swindexcode=801'+code+'&period=DAY'
+              req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.swsresearch.com/'})
+              data=json.load(urllib.request.urlopen(req,timeout=15))['data']
+              px={str(r['bargaindate'])[:10]:r['closeindex'] for r in data}
+              print('CLOSE',code,dump({d:px.get(d) for d in ['2026-09-30','2026-10-30','2026-11-30','2026-12-17','2026-12-18']}),max(px))
+              return '2026-11-30' in px
+          if closing('010'):
+              with ThreadPoolExecutor(max_workers=2) as pool:list(pool.map(closing,pairs[2::2]))
           PY
       - name: Check market data
         id: refresh
