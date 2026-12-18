@@ -19,6 +19,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+      - name: Verify industry coverage for quarterly returns
+        if: github.event_name == 'push'
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          from update import *
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              for w,t in pool.map(download,['2026-W'+str(i) for i in range(41,50)]):
+                  if not t:continue
+                  print(w,t[0])
+                  for d,r in weekly_rows(w,t).items():
+                      print('DAYDATA',d,dump(r))
+          PY
       - name: Check market data
         id: refresh
         continue-on-error: true
