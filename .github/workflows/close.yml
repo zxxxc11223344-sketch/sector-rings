@@ -1,0 +1,61 @@
+name: Market close and Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "25 11,15 * * 1-5"
+    - cron: "35 0 * * 2-6"
+concurrency:
+  group: rings-site
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check market data
+        id: refresh
+        continue-on-error: true
+        run: python3 update.py
+      - name: Validate and save the last complete close
+        run: |
+          python3 - <<'PY'
+          import update
+          db,stocks=update.read(update.PAGE.read_text())
+          print("Data through",list(db.values())[-1]["end"])
+          assert len(db)>=40 and all(len(v["a"])==5 and 0<len(v["b"])<=5 for v in db.values())
+          PY
+          if ! git diff --quiet -- index.html; then
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git config user.name "github-actions[bot]"
+            git add index.html
+            git commit -m "Update verified close"
+            git push
+          fi
+          mkdir public
+          cp index.html public/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+      - name: Report data errors
+        if: steps.refresh.outcome == 'failure'
+        run: echo "::warning::Refresh failed. Publishing previous verified close."
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+
