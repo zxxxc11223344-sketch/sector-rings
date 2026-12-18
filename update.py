@@ -79,10 +79,13 @@ def topics(m,table):
             n=int(v or 0);verify(0<=n<=6000,'invalid count');values[d][name]=n
     verify(all(len(a)>=5 for a in values.values()),'too few topics')
     return values
-def make(days,allreturns,counts,stocks):
+def rank_returns(days,allreturns):
     verify(days and all(set(allreturns[d])==set(allreturns[days[0]]) for d in days),'incomplete sectors')
+    verify(len(allreturns[days[0]])==31,'expected 31 industries')
     ret={k:100*(math.prod(1+allreturns[d][k]/100 for d in days)-1) for k in allreturns[days[0]]}
-    a=[[k,format(ret[k],'.2f')]for k in sorted(ret,key=ret.get,reverse=True)[:5]]
+    return [[k,format(ret[k],'.2f')]for k in sorted(ret,key=ret.get,reverse=True)[:5]]
+def make(days,allreturns,counts,stocks):
+    a=rank_returns(days,allreturns)
     return pack(a,days,counts,stocks,[wk_url(w) for w in sorted(set(week(dt.date.fromisoformat(d)) for d in days))],'申万一级 · 估算')
 def pack(a,days,counts,stocks,links,kind):
     sums=defaultdict(int)
@@ -115,22 +118,63 @@ def step(db,stocks,tables,ym,cut):
     cur=make(active,ret,cnt,stocks)
     cur['daily']={d:ret[d] for d in active}
     cur['counts']={d:cnt[d] for d in active}
+    if prior.get('end','').startswith(ym) and 'closes' in prior:
+        cur['closes']=prior['closes']
+        apply_closes(cur,stocks)
     months['M'+str(day1.month)]=cur
     verify(len(months)==(day1.month-1)%3+1,'missing prior month')
     weeks=defaultdict(list)
     for d in active:weeks[week(dt.date.fromisoformat(d))].append(d)
     wdb={'W'+str(i):make(group,ret,cnt,stocks) for i,group in enumerate(weeks.values(),1)}
-    counts={d:c for r in months.values() for d,c in r['counts'].items()}
-    if q=='20264':
-        scores=defaultdict(int);ties={}
-        for i,r in enumerate(months.values()):
-            for j,(k,_) in enumerate(r['a']):scores[k]+=5-j;ties[k]=(i,-j)
-        a=[[k,str(scores[k])] for k in sorted(scores,key=lambda n:(scores[n],ties[n]),reverse=True)[:5]]
-        history[q]=pack(a,sorted(counts),counts,stocks,[url for r in months.values() for url in r['l']],'月榜积分')
-    else:
-        returns={d:c for r in months.values() for d,c in r['daily'].items()}
-        history[q]=make(sorted(returns),returns,counts,stocks)
+    history[q]=build_quarter(months,stocks)
     return {**history,**months,**wdb}
+SW_URL='https://www.swsresearch.com/institute_sw/allIndex/releasedIndex'
+def month_factors(r):
+    dates=sorted(r['counts'])
+    daily=r.get('daily',{})
+    if daily:verify(sorted(daily)==dates,'incomplete month')
+    if 'closes' not in r:
+        verify(daily,'missing industry returns')
+        return daily
+    # Use exact levels through the dated close, then only compound newer daily rows.
+    ref=r['closes'];end=ref['through'];opening,closing=ref['opening'],ref['closing']
+    verify(end in dates and ref['base']<dates[0] and set(opening)==set(closing) and
+           all(math.isfinite(x) and x>0 for x in [*opening.values(),*closing.values()]),'invalid index close')
+    verify(end==dates[-1] or daily,'missing days after index close')
+    result={end:{k:100*(closing[k]/opening[k]-1) for k in closing}}
+    result.update({d:daily[d] for d in dates if d>end})
+    return result
+def apply_closes(r,stocks):
+    factors=month_factors(r)
+    a=rank_returns(sorted(factors),factors)
+    kind='申万一级' if len(factors)==1 else '申万一级 · 估算'
+    r.update(pack(a,sorted(r['counts']),r['counts'],stocks,list(dict.fromkeys([SW_URL]+r['l'])),kind))
+    r['exactThrough']=r['closes']['through']
+def build_quarter(months,stocks):
+    # A completed month can use provider closes when daily history is unavailable.
+    periods=sorted(months.values(),key=lambda r:r['start'])
+    start=dt.date.fromisoformat(periods[0]['start'])
+    counts={};returns={};links=[]
+    for i,r in enumerate(periods):
+        dates=sorted(r['counts'])
+        m=f'{start.year}-{start.month+i:02}'
+        verify((start.month-1)%3==0 and dates and all(d.startswith(m+'-') for d in dates)
+               and dates[0]==r['start'] and dates[-1]==r['end'],'invalid quarter month '+m)
+        counts.update(r['counts'])
+        if i and 'closes' in r:
+            verify(r['closes']['base']==periods[i-1]['end'],'mismatched base date')
+        returns.update(month_factors(r))
+        links.extend(r['l'])
+    a=rank_returns(sorted(returns),returns)
+    through=None
+    for r in periods:
+        if not r.get('exactThrough'):break
+        through=r['exactThrough']
+        if through!=r['end']:break
+    kind='申万一级' if through==max(counts) else '申万一级 · 估算'
+    result=pack(a,sorted(counts),counts,stocks,list(dict.fromkeys(links)),kind)
+    if through:result['exactThrough']=through
+    return result
 def render(html,db,stocks):
     latest=list(db.values())[-1]['end']
     html=re.sub(r'数据截至 \d{4}\.\d\d\.\d\d','数据截至 '+latest.replace('-','.'),html)
