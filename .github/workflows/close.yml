@@ -39,7 +39,7 @@ jobs:
             git push
           fi
           mkdir public
-          cp index.html public/
+          cp index.html sw.js public/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public

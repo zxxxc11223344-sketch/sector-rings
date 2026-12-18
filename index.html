@@ -65,4 +65,7 @@ else if(b.id=='help'||'help'in d)help();else if(b.id=='search')search();else if(
 document.addEventListener('change',e=>{let t=e.target;if(t.id=='year')jump(lastQ(t.value),0);if(t.id=='rank'){state.rank=+t.value;draw()}});
 try{if(localStorage.getItem('rings:large')=='1')$('zoom').click()}catch{}
 draw();
+if(typeof navigator!=='undefined' && 'serviceWorker' in navigator && location.protocol==='https:'){
+  navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{});
+}
 </script></body></html>
